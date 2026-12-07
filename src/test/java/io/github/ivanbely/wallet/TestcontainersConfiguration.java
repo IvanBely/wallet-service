@@ -11,6 +11,7 @@ public class TestcontainersConfiguration {
     @Bean
     @ServiceConnection
     PostgreSQLContainer postgres() {
-        return new PostgreSQLContainer("postgres:17-alpine");
+        // the container has no TLS; skipping the SSL negotiation saves a round trip on every new connection
+        return new PostgreSQLContainer("postgres:17-alpine").withUrlParam("sslmode", "disable");
     }
 }

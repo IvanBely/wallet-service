@@ -7,6 +7,8 @@ spring:
     password: ${DB_PASSWORD:wallet}
     hikari:
       maximum-pool-size: ${DB_POOL_SIZE:20}
+      # keep retrying the first connection for a while instead of failing on a database that is still starting
+      initialization-fail-timeout: 10000
   liquibase:
     change-log: classpath:db/changelog/db.changelog-master.xml
   mvc:
