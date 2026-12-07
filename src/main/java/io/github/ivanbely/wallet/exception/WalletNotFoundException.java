@@ -1,4 +1,4 @@
-package com.example.WalletAPI.exception;
+package io.github.ivanbely.wallet.exception;
 
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;

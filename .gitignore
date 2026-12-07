@@ -31,3 +31,8 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### OS / runtime ###
+.DS_Store
+logs/
+*.log

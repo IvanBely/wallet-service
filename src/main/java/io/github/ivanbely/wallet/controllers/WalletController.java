@@ -1,12 +1,12 @@
-package com.example.WalletAPI.controllers;
+package io.github.ivanbely.wallet.controllers;
 
-import com.example.WalletAPI.dto.request.EditWalletRequest;
-import com.example.WalletAPI.exception.InsufficientFundsException;
-import com.example.WalletAPI.exception.InvalidJsonException;
-import com.example.WalletAPI.exception.WalletNotFoundException;
-import com.example.WalletAPI.model.Wallet;
-import com.example.WalletAPI.model.repository.WalletRepository;
-import com.example.WalletAPI.service.WalletService;
+import io.github.ivanbely.wallet.dto.request.EditWalletRequest;
+import io.github.ivanbely.wallet.exception.InsufficientFundsException;
+import io.github.ivanbely.wallet.exception.InvalidJsonException;
+import io.github.ivanbely.wallet.exception.WalletNotFoundException;
+import io.github.ivanbely.wallet.model.Wallet;
+import io.github.ivanbely.wallet.model.repository.WalletRepository;
+import io.github.ivanbely.wallet.service.WalletService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;

@@ -1,6 +1,6 @@
-package com.example.WalletAPI.dto.request;
+package io.github.ivanbely.wallet.dto.request;
 
-import com.example.WalletAPI.model.OperationType;
+import io.github.ivanbely.wallet.model.OperationType;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;

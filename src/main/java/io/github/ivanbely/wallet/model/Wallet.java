@@ -1,4 +1,4 @@
-package com.example.WalletAPI.model;
+package io.github.ivanbely.wallet.model;
 
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;

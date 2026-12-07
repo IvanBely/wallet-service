@@ -1,6 +1,6 @@
-package com.example.WalletAPI.model.repository;
+package io.github.ivanbely.wallet.model.repository;
 
-import com.example.WalletAPI.model.Wallet;
+import io.github.ivanbely.wallet.model.Wallet;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;

@@ -1,13 +1,13 @@
-package com.example.WalletAPI;
+package io.github.ivanbely.wallet;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 @SpringBootApplication
-public class WalletApiApplication {
+public class WalletApplication {
 
 	public static void main(String[] args) {
-		SpringApplication.run(WalletApiApplication.class, args);
+		SpringApplication.run(WalletApplication.class, args);
 	}
 
 }

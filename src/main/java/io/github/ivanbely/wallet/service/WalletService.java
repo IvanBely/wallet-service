@@ -1,7 +1,7 @@
-package com.example.WalletAPI.service;
+package io.github.ivanbely.wallet.service;
 
-import com.example.WalletAPI.dto.request.EditWalletRequest;
-import com.example.WalletAPI.model.Wallet;
+import io.github.ivanbely.wallet.dto.request.EditWalletRequest;
+import io.github.ivanbely.wallet.model.Wallet;
 
 import java.util.UUID;
 
