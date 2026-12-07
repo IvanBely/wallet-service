@@ -198,6 +198,13 @@ class WalletApiTest {
                 .hasStatus(HttpStatus.BAD_REQUEST);
     }
 
+    @Test
+    void publishesOpenApiDescription() {
+        assertThat(mvc.get().uri("/v3/api-docs"))
+                .hasStatusOk()
+                .bodyJson().extractingPath("$.paths['/api/v1/transfers']").isNotNull();
+    }
+
     private String createWallet() {
         return id(mvc.post().uri("/api/v1/wallets").exchange());
     }

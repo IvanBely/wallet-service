@@ -7,7 +7,7 @@ COPY src src
 RUN ./mvnw -B -q package -DskipTests && java -Djarmode=tools -jar target/wallet-service-*.jar extract --layers --launcher --destination extracted
 
 FROM eclipse-temurin:21-jre
-RUN useradd --system --uid 1001 app
+RUN useradd --system app
 USER app
 WORKDIR /app
 COPY --from=build /app/extracted/dependencies/ ./

@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Checks a running service end to end: ./scripts/smoke.sh [base-url]
+set -euo pipefail
+
+BASE="${1:-${BASE_URL:-http://localhost:8080}}"
+BODY="$(mktemp)"
+trap 'rm -f "$BODY"' EXIT
+
+fail() { echo "FAIL: $*" >&2; [ -s "$BODY" ] && cat "$BODY" >&2; exit 1; }
+uuid() { uuidgen | tr '[:upper:]' '[:lower:]'; }
+
+# request METHOD PATH [IDEMPOTENCY_KEY] [JSON] -> prints HTTP status, body goes to $BODY
+request() {
+  local args=(-s -o "$BODY" -w '%{http_code}' -X "$1" "$BASE$2" -H 'Content-Type: application/json')
+  [ -n "${3:-}" ] && args+=(-H "Idempotency-Key: $3")
+  [ -n "${4:-}" ] && args+=(-d "$4")
+  curl "${args[@]}"
+}
+
+expect() { [ "$1" = "$2" ] || fail "$3: expected HTTP $2, got $1"; }
+expect_balance() {
+  request GET "/api/v1/wallets/$1" >/dev/null
+  jq -e --argjson want "$2" '.balance == $want' "$BODY" >/dev/null || fail "wallet $1: expected balance $2"
+}
+
+for _ in $(seq 1 30); do
+  curl -sf "$BASE/actuator/health/readiness" >/dev/null && break
+  sleep 1
+done
+curl -sf "$BASE/actuator/health/readiness" | grep -q '"UP"' || fail "service is not ready at $BASE"
+
+expect "$(request POST /api/v1/wallets)" 201 "create wallet A"; A="$(jq -r .id "$BODY")"
+expect "$(request POST /api/v1/wallets)" 201 "create wallet B"; B="$(jq -r .id "$BODY")"
+
+KEY="$(uuid)"
+expect "$(request POST "/api/v1/wallets/$A/operations" "$KEY" '{"type":"DEPOSIT","amount":100.00}')" 201 "deposit"
+expect "$(request POST "/api/v1/wallets/$A/operations" "$KEY" '{"type":"DEPOSIT","amount":100.00}')" 200 "deposit retry"
+expect "$(request POST "/api/v1/wallets/$A/operations" "$(uuid)" '{"type":"WITHDRAW","amount":150.00}')" 409 "overdraw"
+TRANSFER="$(jq -nc --arg from "$A" --arg to "$B" '{fromWalletId: $from, toWalletId: $to, amount: 40.00}')"
+expect "$(request POST /api/v1/transfers "$(uuid)" "$TRANSFER")" 201 "transfer"
+
+expect_balance "$A" 60
+expect_balance "$B" 40
+
+expect "$(request GET "/api/v1/wallets/$A/operations")" 200 "history"
+[ "$(jq -r '[.items[].type] | join(",")' "$BODY")" = "TRANSFER_OUT,DEPOSIT" ] || fail "unexpected history"
+
+curl -sf "$BASE/actuator/prometheus" | grep -q '^wallet_operations_total' || fail "metrics are missing"
+
+echo "OK: smoke test passed against $BASE"
