@@ -117,6 +117,18 @@ class WalletApiTest {
     }
 
     @Test
+    void retryOfSucceededWithdrawalIsReplayedEvenWhenFundsAreGone() {
+        String walletId = createWallet();
+        operation(walletId, "DEPOSIT", "100.00");
+        String key = UUID.randomUUID().toString();
+
+        assertThat(operation(walletId, "WITHDRAW", "60.00", key)).hasStatus(HttpStatus.CREATED);
+        assertThat(operation(walletId, "WITHDRAW", "60.00", key)).hasStatus(HttpStatus.OK)
+                .headers().hasValue("Idempotent-Replayed", "true");
+        assertThat(balance(walletId)).isEqualTo(40.0);
+    }
+
+    @Test
     void sameKeyForDifferentRequestIsRejected() {
         String walletId = createWallet();
         String key = UUID.randomUUID().toString();

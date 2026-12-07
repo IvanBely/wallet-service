@@ -118,6 +118,20 @@ class ConcurrentOperationsTest {
         assertThat(replays).hasValue(99);
     }
 
+    @Test
+    void concurrentRetriesOfAWithdrawalThatDrainsTheWalletAllGetItsResult() throws Exception {
+        UUID walletId = walletService.create().id();
+        walletService.apply(walletId, OperationType.DEPOSIT, new BigDecimal("100.00"), key());
+        String key = key();
+        Set<UUID> returnedIds = ConcurrentHashMap.newKeySet();
+
+        runConcurrently(100, i -> returnedIds.add(
+                walletService.apply(walletId, OperationType.WITHDRAW, new BigDecimal("60.00"), key).value().id()));
+
+        assertThat(returnedIds).hasSize(1);
+        assertThat(walletService.get(walletId).balance()).isEqualByComparingTo("40.00");
+    }
+
     private static String key() {
         return UUID.randomUUID().toString();
     }

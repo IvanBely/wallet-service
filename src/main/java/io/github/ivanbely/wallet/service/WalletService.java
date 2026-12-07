@@ -19,6 +19,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -60,27 +61,45 @@ public class WalletService {
     /**
      * Deposits or withdraws exactly once per idempotency key.
      *
-     * <p>The balance change and the journal row are written in one transaction. If the key is already taken,
-     * that transaction is rolled back (so the balance is untouched) and the stored result is returned instead.
-     * The transaction is opened with {@link TransactionTemplate} rather than {@code @Transactional} because the
-     * retry lookup must run after the rollback, outside of it, in the same bean.
+     * <p>The balance change and the journal row are written in one transaction. A known key is answered with the
+     * stored result before touching the balance. If two requests with the same new key race, the loser's
+     * transaction is rolled back on the unique key (so its balance change is undone) and it returns the
+     * winner's result. A rejection (e.g. insufficient funds) is checked against the key too: a retry of a
+     * withdrawal that already succeeded must get the stored result, not a 409 because the money is now gone.
+     *
+     * <p>The transaction is opened with {@link TransactionTemplate} rather than {@code @Transactional} because the
+     * lookups must run after the rollback, outside of it, in the same bean.
      */
     public Idempotent<Operation> apply(UUID walletId, OperationType type, BigDecimal amount, String idempotencyKey) {
+        Optional<Idempotent<Operation>> known = replay(walletId, type, amount, idempotencyKey);
+        if (known.isPresent()) {
+            return known.get();
+        }
         try {
             Operation operation = transaction.execute(status -> applyOnce(walletId, type, amount, idempotencyKey));
             count(type, "success");
             return new Idempotent<>(operation, false);
         } catch (DuplicateKeyInsertException e) {
-            Operation stored = operations.findByIdempotencyKey(idempotencyKey).orElseThrow();
+            return replay(walletId, type, amount, idempotencyKey).orElseThrow();
+        } catch (InsufficientFundsException | WalletNotFoundException e) {
+            Optional<Idempotent<Operation>> stored = replay(walletId, type, amount, idempotencyKey);
+            if (stored.isPresent()) {
+                return stored.get();
+            }
+            count(type, "rejected");
+            throw e;
+        }
+    }
+
+    private Optional<Idempotent<Operation>> replay(UUID walletId, OperationType type, BigDecimal amount,
+                                                   String idempotencyKey) {
+        return operations.findByIdempotencyKey(idempotencyKey).map(stored -> {
             if (!stored.sameRequestAs(walletId, type, amount)) {
                 throw new IdempotencyKeyReusedException(idempotencyKey);
             }
             count(type, "replayed");
             return new Idempotent<>(stored, true);
-        } catch (InsufficientFundsException | WalletNotFoundException e) {
-            count(type, "rejected");
-            throw e;
-        }
+        });
     }
 
     private Operation applyOnce(UUID walletId, OperationType type, BigDecimal amount, String idempotencyKey) {
