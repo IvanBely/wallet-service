@@ -1,4 +1,4 @@
-package io.github.ivanbely.wallet.model;
+package io.github.ivanbely.wallet.domain;
 
 public enum OperationType {
     DEPOSIT,
