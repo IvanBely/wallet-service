@@ -26,14 +26,16 @@ import java.util.UUID;
 public class WalletService {
 
     private final WalletRepository wallets;
+    private final Balances balances;
     private final OperationRepository operations;
     private final TransactionTemplate transaction;
     private final Clock clock;
     private final MeterRegistry meterRegistry;
 
-    public WalletService(WalletRepository wallets, OperationRepository operations, TransactionTemplate transaction,
-                         Clock clock, MeterRegistry meterRegistry) {
+    public WalletService(WalletRepository wallets, Balances balances, OperationRepository operations,
+                         TransactionTemplate transaction, Clock clock, MeterRegistry meterRegistry) {
         this.wallets = wallets;
+        this.balances = balances;
         this.operations = operations;
         this.transaction = transaction;
         this.clock = clock;
@@ -42,7 +44,15 @@ public class WalletService {
 
     @Transactional
     public Wallet create() {
-        return wallets.insert(UUID.randomUUID());
+        return create(0);
+    }
+
+    /** {@code creditShards} > 0 makes a wallet for heavy incoming traffic; see {@link Balances}. */
+    @Transactional
+    public Wallet create(int creditShards) {
+        UUID id = UUID.randomUUID();
+        wallets.insert(id, creditShards);
+        return get(id);
     }
 
     @Transactional(readOnly = true)
@@ -104,9 +114,9 @@ public class WalletService {
 
     private Operation applyOnce(UUID walletId, OperationType type, BigDecimal amount, String idempotencyKey) {
         BigDecimal balanceAfter = switch (type) {
-            case DEPOSIT -> wallets.credit(walletId, amount)
-                    .orElseThrow(() -> new WalletNotFoundException(walletId));
-            case WITHDRAW -> wallets.debitIfSufficient(walletId, amount)
+            case DEPOSIT -> balances.credit(walletId, amount, () -> new WalletNotFoundException(walletId))
+                    .orElse(null);
+            case WITHDRAW -> balances.debit(walletId, amount)
                     .orElseThrow(() -> wallets.exists(walletId)
                             ? new InsufficientFundsException(walletId)
                             : new WalletNotFoundException(walletId));

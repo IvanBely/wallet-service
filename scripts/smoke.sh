@@ -62,6 +62,16 @@ done
 expect "$(request GET "/api/v1/wallets/$B")" 200 "wallet after expiry"
 jq -e '.held == 0 and .available == 40' "$BODY" >/dev/null || fail "expired hold was not released"
 
+# hot wallet: deposits land in credit shards, a withdrawal folds them back into the balance
+expect "$(request POST /api/v1/wallets "" '{"creditShards":4}')" 201 "create sharded wallet"; HOT="$(jq -r .id "$BODY")"
+jq -e '.creditShards == 4' "$BODY" >/dev/null || fail "creditShards not returned"
+for _ in 1 2 3; do
+  expect "$(request POST "/api/v1/wallets/$HOT/operations" "$(uuid)" '{"type":"DEPOSIT","amount":10.00}')" 201 "sharded deposit"
+done
+expect_balance "$HOT" 30
+expect "$(request POST "/api/v1/wallets/$HOT/operations" "$(uuid)" '{"type":"WITHDRAW","amount":25.00}')" 201 "withdraw from shards"
+jq -e '.balanceAfter == 5' "$BODY" >/dev/null || fail "withdrawal did not fold shards"
+
 curl -sf "$BASE/actuator/prometheus" | grep -q '^wallet_operations_total' || fail "metrics are missing"
 
 echo "OK: smoke test passed against $BASE"

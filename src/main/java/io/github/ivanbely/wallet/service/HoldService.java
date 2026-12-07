@@ -41,15 +41,18 @@ public class HoldService {
 
     private final HoldRepository holds;
     private final WalletRepository wallets;
+    private final Balances balances;
     private final OperationRepository operations;
     private final TransactionTemplate transaction;
     private final Clock clock;
     private final MeterRegistry meterRegistry;
 
-    public HoldService(HoldRepository holds, WalletRepository wallets, OperationRepository operations,
-                       TransactionTemplate transaction, Clock clock, MeterRegistry meterRegistry) {
+    public HoldService(HoldRepository holds, WalletRepository wallets, Balances balances,
+                       OperationRepository operations, TransactionTemplate transaction, Clock clock,
+                       MeterRegistry meterRegistry) {
         this.holds = holds;
         this.wallets = wallets;
+        this.balances = balances;
         this.operations = operations;
         this.transaction = transaction;
         this.clock = clock;
@@ -69,7 +72,7 @@ public class HoldService {
         }
         try {
             Hold hold = transaction.execute(status -> {
-                if (!wallets.reserveIfAvailable(walletId, amount)) {
+                if (!balances.reserve(walletId, amount)) {
                     throw wallets.exists(walletId)
                             ? new InsufficientFundsException(walletId)
                             : new WalletNotFoundException(walletId);

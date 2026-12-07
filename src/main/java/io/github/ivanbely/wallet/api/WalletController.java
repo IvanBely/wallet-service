@@ -34,8 +34,9 @@ public class WalletController {
     }
 
     @PostMapping
-    public ResponseEntity<WalletResponse> create() {
-        Wallet wallet = walletService.create();
+    public ResponseEntity<WalletResponse> create(@Valid @RequestBody(required = false) CreateWalletRequest request) {
+        int creditShards = request == null || request.creditShards() == null ? 0 : request.creditShards();
+        Wallet wallet = walletService.create(creditShards);
         URI location = ServletUriComponentsBuilder.fromCurrentRequest()
                 .path("/{id}").buildAndExpand(wallet.id()).toUri();
         return ResponseEntity.created(location).body(WalletResponse.from(wallet));

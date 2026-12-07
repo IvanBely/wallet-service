@@ -8,4 +8,5 @@
     <include file="changes/001-wallets-and-operations.sql" relativeToChangelogFile="true"/>
     <include file="changes/002-transfers-and-idempotency.sql" relativeToChangelogFile="true"/>
     <include file="changes/003-holds.sql" relativeToChangelogFile="true"/>
+    <include file="changes/004-credit-shards.sql" relativeToChangelogFile="true"/>
 </databaseChangeLog>

@@ -26,15 +26,18 @@ import java.util.UUID;
 public class TransferService {
 
     private final WalletRepository wallets;
+    private final Balances balances;
     private final OperationRepository operations;
     private final TransferRepository transfers;
     private final TransactionTemplate transaction;
     private final Clock clock;
     private final MeterRegistry meterRegistry;
 
-    public TransferService(WalletRepository wallets, OperationRepository operations, TransferRepository transfers,
-                           TransactionTemplate transaction, Clock clock, MeterRegistry meterRegistry) {
+    public TransferService(WalletRepository wallets, Balances balances, OperationRepository operations,
+                           TransferRepository transfers, TransactionTemplate transaction, Clock clock,
+                           MeterRegistry meterRegistry) {
         this.wallets = wallets;
+        this.balances = balances;
         this.operations = operations;
         this.transfers = transfers;
         this.transaction = transaction;
@@ -77,7 +80,7 @@ public class TransferService {
         Transfer transfer = new Transfer(UUID.randomUUID(), from, to, amount, now);
         transfers.insert(transfer, idempotencyKey);
 
-        BigDecimal fromBalance = wallets.debitIfSufficient(from, amount)
+        BigDecimal fromBalance = balances.debit(from, amount)
                 .orElseThrow(() -> new InsufficientFundsException(from));
         BigDecimal toBalance = wallets.credit(to, amount).orElseThrow();
 
