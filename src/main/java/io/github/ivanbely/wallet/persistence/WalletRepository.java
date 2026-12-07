@@ -5,6 +5,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -70,5 +71,17 @@ public class WalletRepository {
                 .param("amount", amount)
                 .query(BigDecimal.class)
                 .optional();
+    }
+
+    /**
+     * Locks both wallets of a transfer. Rows are always locked in ascending id order, so two opposite
+     * transfers (A to B and B to A) wait for each other instead of deadlocking.
+     */
+    public List<UUID> lockInIdOrder(UUID first, UUID second) {
+        return jdbc.sql("SELECT id FROM wallets WHERE id IN (:first, :second) ORDER BY id FOR UPDATE")
+                .param("first", first)
+                .param("second", second)
+                .query(UUID.class)
+                .list();
     }
 }

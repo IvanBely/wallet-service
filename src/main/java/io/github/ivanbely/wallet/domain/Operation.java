@@ -10,5 +10,11 @@ public record Operation(
         OperationType type,
         BigDecimal amount,
         BigDecimal balanceAfter,
+        UUID transferId,
         OffsetDateTime createdAt) {
+
+    /** Same business request: used to tell a retry from a reused idempotency key. */
+    public boolean sameRequestAs(UUID walletId, OperationType type, BigDecimal amount) {
+        return this.walletId.equals(walletId) && this.type == type && this.amount.compareTo(amount) == 0;
+    }
 }

@@ -1,20 +1,24 @@
 package io.github.ivanbely.wallet.service;
 
+import io.github.ivanbely.wallet.domain.Idempotent;
+import io.github.ivanbely.wallet.domain.IdempotencyKeyReusedException;
 import io.github.ivanbely.wallet.domain.InsufficientFundsException;
 import io.github.ivanbely.wallet.domain.Operation;
 import io.github.ivanbely.wallet.domain.OperationType;
 import io.github.ivanbely.wallet.domain.Wallet;
 import io.github.ivanbely.wallet.domain.WalletNotFoundException;
+import io.github.ivanbely.wallet.persistence.DuplicateKeyInsertException;
 import io.github.ivanbely.wallet.persistence.OperationRepository;
 import io.github.ivanbely.wallet.persistence.WalletRepository;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.OffsetDateTime;
-import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -22,13 +26,15 @@ public class WalletService {
 
     private final WalletRepository wallets;
     private final OperationRepository operations;
+    private final TransactionTemplate transaction;
     private final Clock clock;
     private final MeterRegistry meterRegistry;
 
-    public WalletService(WalletRepository wallets, OperationRepository operations, Clock clock,
-                         MeterRegistry meterRegistry) {
+    public WalletService(WalletRepository wallets, OperationRepository operations, TransactionTemplate transaction,
+                         Clock clock, MeterRegistry meterRegistry) {
         this.wallets = wallets;
         this.operations = operations;
+        this.transaction = transaction;
         this.clock = clock;
         this.meterRegistry = meterRegistry;
     }
@@ -43,33 +49,54 @@ public class WalletService {
         return wallets.findById(walletId).orElseThrow(() -> new WalletNotFoundException(walletId));
     }
 
+    @Transactional(readOnly = true)
+    public List<Operation> history(UUID walletId, OffsetDateTime beforeCreatedAt, UUID beforeId, int limit) {
+        if (!wallets.exists(walletId)) {
+            throw new WalletNotFoundException(walletId);
+        }
+        return operations.findPage(walletId, beforeCreatedAt, beforeId, limit);
+    }
+
     /**
-     * Changes the balance and records the operation in one transaction: either both are stored
-     * or neither is.
+     * Deposits or withdraws exactly once per idempotency key.
+     *
+     * <p>The balance change and the journal row are written in one transaction. If the key is already taken,
+     * that transaction is rolled back (so the balance is untouched) and the stored result is returned instead.
+     * The transaction is opened with {@link TransactionTemplate} rather than {@code @Transactional} because the
+     * retry lookup must run after the rollback, outside of it, in the same bean.
      */
-    @Transactional
-    public Operation apply(UUID walletId, OperationType type, BigDecimal amount) {
+    public Idempotent<Operation> apply(UUID walletId, OperationType type, BigDecimal amount, String idempotencyKey) {
         try {
-            BigDecimal balanceAfter = switch (type) {
-                case DEPOSIT -> wallets.credit(walletId, amount)
-                        .orElseThrow(() -> new WalletNotFoundException(walletId));
-                case WITHDRAW -> wallets.debitIfSufficient(walletId, amount)
-                        .orElseThrow(() -> wallets.exists(walletId)
-                                ? new InsufficientFundsException(walletId)
-                                : new WalletNotFoundException(walletId));
-            };
-            Operation operation = new Operation(UUID.randomUUID(), walletId, type, amount, balanceAfter, now());
-            operations.insert(operation);
+            Operation operation = transaction.execute(status -> applyOnce(walletId, type, amount, idempotencyKey));
             count(type, "success");
-            return operation;
+            return new Idempotent<>(operation, false);
+        } catch (DuplicateKeyInsertException e) {
+            Operation stored = operations.findByIdempotencyKey(idempotencyKey).orElseThrow();
+            if (!stored.sameRequestAs(walletId, type, amount)) {
+                throw new IdempotencyKeyReusedException(idempotencyKey);
+            }
+            count(type, "replayed");
+            return new Idempotent<>(stored, true);
         } catch (InsufficientFundsException | WalletNotFoundException e) {
             count(type, "rejected");
             throw e;
         }
     }
 
-    private OffsetDateTime now() {
-        return OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
+    private Operation applyOnce(UUID walletId, OperationType type, BigDecimal amount, String idempotencyKey) {
+        BigDecimal balanceAfter = switch (type) {
+            case DEPOSIT -> wallets.credit(walletId, amount)
+                    .orElseThrow(() -> new WalletNotFoundException(walletId));
+            case WITHDRAW -> wallets.debitIfSufficient(walletId, amount)
+                    .orElseThrow(() -> wallets.exists(walletId)
+                            ? new InsufficientFundsException(walletId)
+                            : new WalletNotFoundException(walletId));
+            case TRANSFER_IN, TRANSFER_OUT -> throw new IllegalArgumentException("Use transfers for " + type);
+        };
+        Operation operation = new Operation(UUID.randomUUID(), walletId, type, amount, balanceAfter, null,
+                Timestamps.now(clock));
+        operations.insert(operation, idempotencyKey);
+        return operation;
     }
 
     private void count(OperationType type, String outcome) {
