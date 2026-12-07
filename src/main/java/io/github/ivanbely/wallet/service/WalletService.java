@@ -110,9 +110,9 @@ public class WalletService {
                     .orElseThrow(() -> wallets.exists(walletId)
                             ? new InsufficientFundsException(walletId)
                             : new WalletNotFoundException(walletId));
-            case TRANSFER_IN, TRANSFER_OUT -> throw new IllegalArgumentException("Use transfers for " + type);
+            case TRANSFER_IN, TRANSFER_OUT, CAPTURE -> throw new IllegalArgumentException("Not a direct operation: " + type);
         };
-        Operation operation = new Operation(UUID.randomUUID(), walletId, type, amount, balanceAfter, null,
+        Operation operation = new Operation(UUID.randomUUID(), walletId, type, amount, balanceAfter, null, null,
                 Timestamps.now(clock));
         operations.insert(operation, idempotencyKey);
         return operation;

@@ -12,7 +12,7 @@ import java.util.UUID;
 @Repository
 public class OperationRepository {
 
-    private static final String COLUMNS = "id, wallet_id, type, amount, balance_after, transfer_id, created_at";
+    private static final String COLUMNS = "id, wallet_id, type, amount, balance_after, transfer_id, hold_id, created_at";
 
     private final JdbcClient jdbc;
 
@@ -27,9 +27,10 @@ public class OperationRepository {
      */
     public void insert(Operation operation, String idempotencyKey) {
         int inserted = jdbc.sql("""
-                        INSERT INTO operations (id, wallet_id, type, amount, balance_after, transfer_id, created_at,
-                                                idempotency_key)
-                        VALUES (:id, :walletId, :type, :amount, :balanceAfter, :transferId, :createdAt, :key)
+                        INSERT INTO operations (id, wallet_id, type, amount, balance_after, transfer_id, hold_id,
+                                                created_at, idempotency_key)
+                        VALUES (:id, :walletId, :type, :amount, :balanceAfter, :transferId, :holdId,
+                                :createdAt, :key)
                         ON CONFLICT (idempotency_key) DO NOTHING
                         """)
                 .param("id", operation.id())
@@ -38,6 +39,7 @@ public class OperationRepository {
                 .param("amount", operation.amount())
                 .param("balanceAfter", operation.balanceAfter())
                 .param("transferId", operation.transferId())
+                .param("holdId", operation.holdId())
                 .param("createdAt", operation.createdAt())
                 .param("key", idempotencyKey)
                 .update();

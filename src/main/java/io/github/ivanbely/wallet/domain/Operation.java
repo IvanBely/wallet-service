@@ -11,6 +11,7 @@ public record Operation(
         BigDecimal amount,
         BigDecimal balanceAfter,
         UUID transferId,
+        UUID holdId,
         OffsetDateTime createdAt) {
 
     /** Same business request: used to tell a retry from a reused idempotency key. */

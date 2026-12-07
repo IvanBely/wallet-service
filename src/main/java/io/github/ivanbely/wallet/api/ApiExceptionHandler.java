@@ -1,5 +1,8 @@
 package io.github.ivanbely.wallet.api;
 
+import io.github.ivanbely.wallet.domain.CaptureExceedsHoldException;
+import io.github.ivanbely.wallet.domain.HoldNotActiveException;
+import io.github.ivanbely.wallet.domain.HoldNotFoundException;
 import io.github.ivanbely.wallet.domain.IdempotencyKeyReusedException;
 import io.github.ivanbely.wallet.domain.InsufficientFundsException;
 import io.github.ivanbely.wallet.domain.SameWalletTransferException;
@@ -34,6 +37,21 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(InsufficientFundsException.class)
     ProblemDetail insufficientFunds(InsufficientFundsException e) {
         return problem(HttpStatus.CONFLICT, "insufficient-funds", e.getMessage());
+    }
+
+    @ExceptionHandler(HoldNotFoundException.class)
+    ProblemDetail holdNotFound(HoldNotFoundException e) {
+        return problem(HttpStatus.NOT_FOUND, "hold-not-found", e.getMessage());
+    }
+
+    @ExceptionHandler(HoldNotActiveException.class)
+    ProblemDetail holdNotActive(HoldNotActiveException e) {
+        return problem(HttpStatus.CONFLICT, "hold-not-active", e.getMessage());
+    }
+
+    @ExceptionHandler(CaptureExceedsHoldException.class)
+    ProblemDetail captureExceedsHold(CaptureExceedsHoldException e) {
+        return problem(HttpStatus.UNPROCESSABLE_CONTENT, "capture-exceeds-hold", e.getMessage());
     }
 
     @ExceptionHandler(IdempotencyKeyReusedException.class)

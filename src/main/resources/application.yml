@@ -22,3 +22,12 @@ management:
     health:
       probes:
         enabled: true
+
+wallet:
+  holds:
+    default-ttl: 15m
+    max-ttl: 7d
+    expiry:
+      enabled: true
+      interval: 5s
+      batch-size: 500

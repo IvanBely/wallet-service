@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/IvanBely/wallet-service/actions/workflows/ci.yml/badge.svg)](https://github.com/IvanBely/wallet-service/actions/workflows/ci.yml)
 
-Сервис кошельков: пополнение, списание, переводы и история операций. Главная задача — корректные балансы, когда в один кошелёк одновременно летят сотни запросов, а клиент повторяет запросы после таймаутов.
+Сервис кошельков: пополнение, списание, переводы, двухфазные платежи (холды) и история операций. Главная задача — корректные балансы, когда в один кошелёк одновременно летят сотни запросов, а клиент повторяет запросы после таймаутов.
 
 **Стек:** Java 21 · Spring Boot 4.2 · PostgreSQL 17 · JdbcClient · Liquibase · Testcontainers · Micrometer/Prometheus · Docker · GitHub Actions
 
@@ -13,6 +13,9 @@ flowchart LR
     api --> ts[TransferService]
     ws -->|"UPDATE ... WHERE balance >= :amount RETURNING"| db[(PostgreSQL)]
     ts -->|"SELECT ... ORDER BY id FOR UPDATE"| db
+    api --> hs[HoldService]
+    hs -->|"UPDATE holds ... WHERE status = 'ACTIVE'"| db
+    job[[HoldExpiryJob]] -->|"FOR UPDATE SKIP LOCKED"| db
     api -.->|/actuator/prometheus| prom[Prometheus]
 ```
 
@@ -42,6 +45,12 @@ Swagger UI: http://localhost:8080/swagger-ui.html · метрики: http://loca
 | `POST` | `/api/v1/wallets/{id}/operations` | `DEPOSIT` или `WITHDRAW`, заголовок `Idempotency-Key` обязателен |
 | `GET` | `/api/v1/wallets/{id}/operations?limit=20&cursor=…` | История, новые сверху, keyset-пагинация |
 | `POST` | `/api/v1/transfers` | Перевод между кошельками, `Idempotency-Key` обязателен |
+| `POST` | `/api/v1/wallets/{id}/holds` | Зарезервировать сумму (`amount`, необязательный `ttlSeconds`), `Idempotency-Key` обязателен |
+| `GET` | `/api/v1/holds/{id}` | Состояние холда |
+| `POST` | `/api/v1/holds/{id}/capture` | Списать зарезервированное, целиком или часть (`amount`) |
+| `POST` | `/api/v1/holds/{id}/void` | Отменить резерв |
+
+Баланс кошелька показывает `balance`, `held` (зарезервировано активными холдами) и `available = balance − held`. Списания, переводы и новые холды проверяют именно `available`.
 
 ```bash
 curl -X POST localhost:8080/api/v1/wallets/$ID/operations \
@@ -54,8 +63,10 @@ curl -X POST localhost:8080/api/v1/wallets/$ID/operations \
 | HTTP | `code` | Когда |
 |---|---|---|
 | 400 | `validation-failed`, `invalid-cursor` | Неверные поля, сумма ≤ 0 или больше двух знаков после запятой |
-| 404 | `wallet-not-found` | Кошелька нет |
-| 409 | `insufficient-funds` | Недостаточно средств |
+| 404 | `wallet-not-found`, `hold-not-found` | Кошелька или холда нет |
+| 409 | `insufficient-funds` | Недостаточно доступных средств |
+| 409 | `hold-not-active` | Холд уже списан, отменён или истёк |
+| 422 | `capture-exceeds-hold` | Списать больше, чем зарезервировано |
 | 422 | `idempotency-key-reused` | Ключ уже использован для другого запроса |
 | 422 | `same-wallet-transfer` | Перевод самому себе |
 
@@ -77,6 +88,13 @@ curl -X POST localhost:8080/api/v1/wallets/$ID/operations \
 
 **Идемпотентность через уникальный ключ в той же транзакции.** Изменение баланса и запись операции с `Idempotency-Key` идут одной транзакцией; запись делается через `INSERT ... ON CONFLICT DO NOTHING`. Если ключ уже занят, транзакция откатывается — баланс не меняется — и клиент получает сохранённый результат (`200` и заголовок `Idempotent-Replayed: true`). Тот же ключ с другим телом — `422`. Одновременные повторы с одним ключом сериализуются на блокировке строки кошелька; это проверяет `concurrentRetriesWithOneKeyApplyOnce`.
 Сохраняются только успешные операции: повтор после `409 insufficient-funds` выполнится заново.
+
+**Холды — двухфазный платёж, как авторизация по карте.** `authorize` увеличивает `held` условным `UPDATE ... WHERE balance - held >= :amount` — та же техника, что у списания. `capture` и `void` — переход из `ACTIVE` в конечное состояние одним `UPDATE holds ... WHERE id = :id AND status = 'ACTIVE'`: из двух одновременных `capture` и `void` строку меняет ровно один, второй получает `409` (тест `captureAndVoidRaceHasOneWinnerPerHold`). Повторный `capture` или `void` того же холда возвращает его снова — идемпотентность по состоянию, без отдельного ключа. Частичный `capture` списывает часть и освобождает остаток. Инварианты в схеме: `0 <= held <= balance`, `captured_amount` задан только у `CAPTURED`.
+
+**Истечение холдов — `FOR UPDATE SKIP LOCKED`.** `HoldExpiryJob` раз в 5 секунд забирает пачку просроченных холдов `SELECT ... FOR UPDATE SKIP LOCKED`. Задачу можно запускать на всех инстансах сразу: каждый берёт строки, которые никто не заблокировал, вместо того чтобы ждать; холд, который прямо сейчас списывается, просто пропускается. Без блокировки два обработчика освобождают один резерв дважды — это ловит `CHECK (held <= balance)` и тест `parallelExpiryWorkersExpireEachHoldOnceWhileTransfersRun`.
+Пачка освобождает деньги на нескольких кошельках, и блокирует их тем же `ORDER BY id`, что и переводы. Сортировать в Java нельзя: `UUID.compareTo` сравнивает знаковые `long` и для части id не совпадает с порядком uuid в PostgreSQL — получили бы обратно deadlock с переводами. Порядок блокировок во всём сервисе: строка холда → строки кошельков по id.
+
+**Повтор успешного запроса получает сохранённый ответ, даже если сейчас был бы отклонён.** Списали 60 из 100, клиент не дождался ответа и повторил — денег уже 40, но ответ должен быть прежним, а не `409`. Поэтому ключ проверяется до изменения баланса и ещё раз при отказе (тесты `retryOfSucceededWithdrawalIsReplayedEvenWhenFundsAreGone` и `concurrentRetriesOfAWithdrawalThatDrainsTheWalletAllGetItsResult`).
 
 **`TransactionTemplate` вместо `@Transactional` в сервисах команд.** После отката по дублю нужно прочитать сохранённый результат вне откатившейся транзакции и в том же бине. Вызов `@Transactional`-метода изнутри бина идёт мимо прокси, поэтому транзакцию открываю явно.
 

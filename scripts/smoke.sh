@@ -45,6 +45,23 @@ expect_balance "$B" 40
 expect "$(request GET "/api/v1/wallets/$A/operations")" 200 "history"
 [ "$(jq -r '[.items[].type] | join(",")' "$BODY")" = "TRANSFER_OUT,DEPOSIT" ] || fail "unexpected history"
 
+# holds: reserve, partial capture, and expiry by the background job
+expect "$(request POST "/api/v1/wallets/$A/holds" "$(uuid)" '{"amount":20.00}')" 201 "authorize"; HOLD="$(jq -r .id "$BODY")"
+expect "$(request GET "/api/v1/wallets/$A")" 200 "wallet with hold"
+jq -e '.held == 20 and .available == 40' "$BODY" >/dev/null || fail "hold is not reflected in the wallet"
+expect "$(request POST "/api/v1/holds/$HOLD/capture" "" '{"amount":15.00}')" 200 "capture"
+expect_balance "$A" 45
+
+expect "$(request POST "/api/v1/wallets/$B/holds" "$(uuid)" '{"amount":10.00,"ttlSeconds":1}')" 201 "short hold"; SHORT="$(jq -r .id "$BODY")"
+for _ in $(seq 1 15); do
+  request GET "/api/v1/holds/$SHORT" >/dev/null
+  [ "$(jq -r .status "$BODY")" = "EXPIRED" ] && break
+  sleep 1
+done
+[ "$(jq -r .status "$BODY")" = "EXPIRED" ] || fail "hold did not expire"
+expect "$(request GET "/api/v1/wallets/$B")" 200 "wallet after expiry"
+jq -e '.held == 0 and .available == 40' "$BODY" >/dev/null || fail "expired hold was not released"
+
 curl -sf "$BASE/actuator/prometheus" | grep -q '^wallet_operations_total' || fail "metrics are missing"
 
 echo "OK: smoke test passed against $BASE"

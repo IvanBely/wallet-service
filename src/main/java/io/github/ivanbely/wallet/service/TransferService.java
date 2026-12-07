@@ -82,9 +82,9 @@ public class TransferService {
         BigDecimal toBalance = wallets.credit(to, amount).orElseThrow();
 
         operations.insert(new Operation(UUID.randomUUID(), from, OperationType.TRANSFER_OUT, amount, fromBalance,
-                transfer.id(), now), null);
+                transfer.id(), null, now), null);
         operations.insert(new Operation(UUID.randomUUID(), to, OperationType.TRANSFER_IN, amount, toBalance,
-                transfer.id(), now), null);
+                transfer.id(), null, now), null);
         return transfer;
     }
 

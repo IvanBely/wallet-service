@@ -4,5 +4,6 @@ public enum OperationType {
     DEPOSIT,
     WITHDRAW,
     TRANSFER_IN,
-    TRANSFER_OUT
+    TRANSFER_OUT,
+    CAPTURE
 }
