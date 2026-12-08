@@ -7,6 +7,7 @@ import io.github.ivanbely.wallet.domain.Operation;
 import io.github.ivanbely.wallet.domain.OperationType;
 import io.github.ivanbely.wallet.domain.Wallet;
 import io.github.ivanbely.wallet.domain.WalletNotFoundException;
+import io.github.ivanbely.wallet.ledger.Ledger;
 import io.github.ivanbely.wallet.persistence.DuplicateKeyInsertException;
 import io.github.ivanbely.wallet.persistence.OperationRepository;
 import io.github.ivanbely.wallet.persistence.WalletRepository;
@@ -28,15 +29,17 @@ public class WalletService {
     private final WalletRepository wallets;
     private final Balances balances;
     private final OperationRepository operations;
+    private final Ledger ledger;
     private final TransactionTemplate transaction;
     private final Clock clock;
     private final MeterRegistry meterRegistry;
 
-    public WalletService(WalletRepository wallets, Balances balances, OperationRepository operations,
+    public WalletService(WalletRepository wallets, Balances balances, OperationRepository operations, Ledger ledger,
                          TransactionTemplate transaction, Clock clock, MeterRegistry meterRegistry) {
         this.wallets = wallets;
         this.balances = balances;
         this.operations = operations;
+        this.ledger = ledger;
         this.transaction = transaction;
         this.clock = clock;
         this.meterRegistry = meterRegistry;
@@ -71,7 +74,8 @@ public class WalletService {
     /**
      * Deposits or withdraws exactly once per idempotency key.
      *
-     * <p>The balance change and the journal row are written in one transaction. A known key is answered with the
+     * <p>The balance change, the journal row and the ledger entry are written in one transaction. A known key is
+     * answered with the
      * stored result before touching the balance. If two requests with the same new key race, the loser's
      * transaction is rolled back on the unique key (so its balance change is undone) and it returns the
      * winner's result. A rejection (e.g. insufficient funds) is checked against the key too: a retry of a
@@ -113,6 +117,14 @@ public class WalletService {
     }
 
     private Operation applyOnce(UUID walletId, OperationType type, BigDecimal amount, String idempotencyKey) {
+        UUID operationId = UUID.randomUUID();
+        OffsetDateTime now = Timestamps.now(clock);
+        // the ledger entry goes first, before the balance update locks the wallet row: see Ledger
+        if (type == OperationType.DEPOSIT) {
+            ledger.deposit(walletId, amount, operationId, now);
+        } else if (type == OperationType.WITHDRAW) {
+            ledger.withdraw(walletId, amount, operationId, now);
+        }
         BigDecimal balanceAfter = switch (type) {
             case DEPOSIT -> balances.credit(walletId, amount, () -> new WalletNotFoundException(walletId))
                     .orElse(null);
@@ -122,8 +134,7 @@ public class WalletService {
                             : new WalletNotFoundException(walletId));
             case TRANSFER_IN, TRANSFER_OUT, CAPTURE -> throw new IllegalArgumentException("Not a direct operation: " + type);
         };
-        Operation operation = new Operation(UUID.randomUUID(), walletId, type, amount, balanceAfter, null, null,
-                Timestamps.now(clock));
+        Operation operation = new Operation(operationId, walletId, type, amount, balanceAfter, null, null, now);
         operations.insert(operation, idempotencyKey);
         return operation;
     }

@@ -8,6 +8,7 @@ import io.github.ivanbely.wallet.domain.OperationType;
 import io.github.ivanbely.wallet.domain.SameWalletTransferException;
 import io.github.ivanbely.wallet.domain.Transfer;
 import io.github.ivanbely.wallet.domain.WalletNotFoundException;
+import io.github.ivanbely.wallet.ledger.Ledger;
 import io.github.ivanbely.wallet.persistence.DuplicateKeyInsertException;
 import io.github.ivanbely.wallet.persistence.OperationRepository;
 import io.github.ivanbely.wallet.persistence.TransferRepository;
@@ -29,17 +30,19 @@ public class TransferService {
     private final Balances balances;
     private final OperationRepository operations;
     private final TransferRepository transfers;
+    private final Ledger ledger;
     private final TransactionTemplate transaction;
     private final Clock clock;
     private final MeterRegistry meterRegistry;
 
     public TransferService(WalletRepository wallets, Balances balances, OperationRepository operations,
-                           TransferRepository transfers, TransactionTemplate transaction, Clock clock,
-                           MeterRegistry meterRegistry) {
+                           TransferRepository transfers, Ledger ledger, TransactionTemplate transaction,
+                           Clock clock, MeterRegistry meterRegistry) {
         this.wallets = wallets;
         this.balances = balances;
         this.operations = operations;
         this.transfers = transfers;
+        this.ledger = ledger;
         this.transaction = transaction;
         this.clock = clock;
         this.meterRegistry = meterRegistry;
@@ -68,6 +71,11 @@ public class TransferService {
     }
 
     private Transfer transferOnce(UUID from, UUID to, BigDecimal amount, String idempotencyKey) {
+        OffsetDateTime now = Timestamps.now(clock);
+        Transfer transfer = new Transfer(UUID.randomUUID(), from, to, amount, now);
+        // the ledger entry goes first, before the wallets are locked: see Ledger
+        ledger.transfer(from, to, amount, transfer.id(), now);
+
         List<UUID> locked = wallets.lockInIdOrder(from, to);
         if (!locked.contains(from)) {
             throw new WalletNotFoundException(from);
@@ -76,8 +84,6 @@ public class TransferService {
             throw new WalletNotFoundException(to);
         }
 
-        OffsetDateTime now = Timestamps.now(clock);
-        Transfer transfer = new Transfer(UUID.randomUUID(), from, to, amount, now);
         transfers.insert(transfer, idempotencyKey);
 
         BigDecimal fromBalance = balances.debit(from, amount)

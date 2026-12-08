@@ -8,6 +8,7 @@ import io.github.ivanbely.wallet.service.HoldService;
 import io.github.ivanbely.wallet.service.TransferService;
 import io.github.ivanbely.wallet.service.WalletService;
 import com.jayway.jsonpath.JsonPath;
+import io.github.ivanbely.wallet.ledger.Reconciliation;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -32,6 +33,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntConsumer;
 
+import static io.github.ivanbely.wallet.Reconciled.assertReconciled;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** Hot wallets with credit shards: deposits spread over shard rows, debits fold them back when needed. */
@@ -59,6 +61,9 @@ class ShardedWalletTest {
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    Reconciliation reconciliation;
 
     @Test
     void depositsGoToShardsAndWithdrawalFoldsThem() throws Exception {
@@ -127,6 +132,7 @@ class ShardedWalletTest {
         BigDecimal expected = new BigDecimal(500 - withdrawn.get()).setScale(2);
         assertThat(walletService.get(walletId).balance()).isEqualByComparingTo(expected);
         assertThat(operations.countByWallet(walletId)).isEqualTo(500 + withdrawn.get());
+        assertReconciled(reconciliation);
     }
 
     @Test
@@ -157,6 +163,7 @@ class ShardedWalletTest {
         assertThat(walletService.get(b).balance()).isEqualByComparingTo("1000.00");
         assertThat(walletService.get(hot).balance()).isEqualByComparingTo("1000.00");
         assertThat(walletService.get(hot).held()).isEqualByComparingTo("0.00");
+        assertReconciled(reconciliation);
     }
 
     private BigDecimal mainRowBalance(UUID id) {

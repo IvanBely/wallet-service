@@ -11,6 +11,8 @@ import io.github.ivanbely.wallet.domain.InsufficientFundsException;
 import io.github.ivanbely.wallet.domain.Operation;
 import io.github.ivanbely.wallet.domain.OperationType;
 import io.github.ivanbely.wallet.domain.WalletNotFoundException;
+import io.github.ivanbely.wallet.ledger.EntryType;
+import io.github.ivanbely.wallet.ledger.Ledger;
 import io.github.ivanbely.wallet.persistence.DuplicateKeyInsertException;
 import io.github.ivanbely.wallet.persistence.HoldRepository;
 import io.github.ivanbely.wallet.persistence.OperationRepository;
@@ -43,17 +45,19 @@ public class HoldService {
     private final WalletRepository wallets;
     private final Balances balances;
     private final OperationRepository operations;
+    private final Ledger ledger;
     private final TransactionTemplate transaction;
     private final Clock clock;
     private final MeterRegistry meterRegistry;
 
     public HoldService(HoldRepository holds, WalletRepository wallets, Balances balances,
-                       OperationRepository operations, TransactionTemplate transaction, Clock clock,
-                       MeterRegistry meterRegistry) {
+                       OperationRepository operations, Ledger ledger, TransactionTemplate transaction,
+                       Clock clock, MeterRegistry meterRegistry) {
         this.holds = holds;
         this.wallets = wallets;
         this.balances = balances;
         this.operations = operations;
+        this.ledger = ledger;
         this.transaction = transaction;
         this.clock = clock;
         this.meterRegistry = meterRegistry;
@@ -72,14 +76,16 @@ public class HoldService {
         }
         try {
             Hold hold = transaction.execute(status -> {
+                UUID holdId = UUID.randomUUID();
+                OffsetDateTime now = Timestamps.now(clock);
+                // the ledger entry goes first, before the wallet row is locked: see Ledger
+                ledger.authorize(walletId, amount, holdId, now);
                 if (!balances.reserve(walletId, amount)) {
                     throw wallets.exists(walletId)
                             ? new InsufficientFundsException(walletId)
                             : new WalletNotFoundException(walletId);
                 }
-                OffsetDateTime now = Timestamps.now(clock);
-                Hold created = new Hold(UUID.randomUUID(), walletId, amount, null, HoldStatus.ACTIVE,
-                        now.plus(ttl), now, now);
+                Hold created = new Hold(holdId, walletId, amount, null, HoldStatus.ACTIVE, now.plus(ttl), now, now);
                 holds.insert(created, idempotencyKey);
                 return created;
             });
@@ -130,6 +136,7 @@ public class HoldService {
             BigDecimal balanceAfter = wallets.captureReserved(hold.walletId(), hold.amount(), captured);
             operations.insert(new Operation(UUID.randomUUID(), hold.walletId(), OperationType.CAPTURE, captured,
                     balanceAfter, null, holdId, now), null);
+            ledger.capture(hold.walletId(), hold.amount(), captured, holdId, now);
             return new Idempotent<>(finished.get(), false);
         });
         count("capture", result.replayed() ? "replayed" : "success");
@@ -139,7 +146,8 @@ public class HoldService {
     /** Releases the reservation. Idempotent by state: voiding a voided hold returns it again. */
     public Idempotent<Hold> voidHold(UUID holdId) {
         Idempotent<Hold> result = transaction.execute(status -> {
-            Optional<Hold> finished = holds.finish(holdId, HoldStatus.VOIDED, null, Timestamps.now(clock));
+            OffsetDateTime now = Timestamps.now(clock);
+            Optional<Hold> finished = holds.finish(holdId, HoldStatus.VOIDED, null, now);
             if (finished.isEmpty()) {
                 Hold current = get(holdId);
                 if (current.status() == HoldStatus.VOIDED) {
@@ -147,8 +155,10 @@ public class HoldService {
                 }
                 throw new HoldNotActiveException(holdId, current.status());
             }
-            wallets.release(finished.get().walletId(), finished.get().amount());
-            return new Idempotent<>(finished.get(), false);
+            Hold voided = finished.get();
+            wallets.release(voided.walletId(), voided.amount());
+            ledger.release(EntryType.VOID, voided.walletId(), voided.amount(), holdId, now);
+            return new Idempotent<>(voided, false);
         });
         count("void", result.replayed() ? "replayed" : "success");
         return result;
@@ -170,6 +180,7 @@ public class HoldService {
                     Collectors.reducing(BigDecimal.ZERO, Hold::amount, BigDecimal::add)));
             wallets.lockAllInIdOrder(releaseByWallet.keySet());
             releaseByWallet.forEach(wallets::release);
+            due.forEach(hold -> ledger.release(EntryType.EXPIRE, hold.walletId(), hold.amount(), hold.id(), now));
             return due.size();
         });
         meterRegistry.counter("wallet.holds", "action", "expire", "outcome", "success").increment(expired);

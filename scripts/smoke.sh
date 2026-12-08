@@ -74,4 +74,9 @@ jq -e '.balanceAfter == 5' "$BODY" >/dev/null || fail "withdrawal did not fold s
 
 curl -sf "$BASE/actuator/prometheus" | grep -q '^wallet_operations_total' || fail "metrics are missing"
 
+# double-entry ledger: every balance above must agree with the sum of its postings
+curl -sf "$BASE/actuator/reconciliation" -o "$BODY" || fail "reconciliation endpoint is not available"
+jq -e '.mismatchCount == 0 and .ledgerTotal == 0 and .walletsChecked > 0' "$BODY" >/dev/null \
+  || fail "balances disagree with the ledger"
+
 echo "OK: smoke test passed against $BASE"

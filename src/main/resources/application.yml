@@ -19,7 +19,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics,prometheus
+        include: health,info,metrics,prometheus,reconciliation
   endpoint:
     health:
       probes:
@@ -33,3 +33,7 @@ wallet:
       enabled: true
       interval: 5s
       batch-size: 500
+  reconciliation:
+    enabled: true
+    interval: 5m
+    initial-delay: 1m

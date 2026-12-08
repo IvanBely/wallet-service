@@ -7,6 +7,7 @@ import io.github.ivanbely.wallet.domain.OperationType;
 import io.github.ivanbely.wallet.persistence.OperationRepository;
 import io.github.ivanbely.wallet.service.TransferService;
 import io.github.ivanbely.wallet.service.WalletService;
+import io.github.ivanbely.wallet.ledger.Reconciliation;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -26,6 +27,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntConsumer;
 
+import static io.github.ivanbely.wallet.Reconciled.assertReconciled;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** Many requests hit the same wallets at once: the classic place to lose updates, overdraw or deadlock. */
@@ -45,6 +47,9 @@ class ConcurrentOperationsTest {
 
     @Autowired
     OperationRepository operations;
+
+    @Autowired
+    Reconciliation reconciliation;
 
     @Test
     void parallelDepositsAreAllCounted() throws Exception {
@@ -76,6 +81,7 @@ class ConcurrentOperationsTest {
         assertThat(rejected).hasValue(500);
         assertThat(walletService.get(walletId).balance()).isEqualByComparingTo("0.00");
         assertThat(operations.countByWallet(walletId)).isEqualTo(1 + 500);
+        assertReconciled(reconciliation);
     }
 
     @Test
@@ -95,6 +101,7 @@ class ConcurrentOperationsTest {
 
         assertThat(walletService.get(a).balance()).isEqualByComparingTo("1000.00");
         assertThat(walletService.get(b).balance()).isEqualByComparingTo("1000.00");
+        assertReconciled(reconciliation);
     }
 
     @Test
@@ -116,6 +123,7 @@ class ConcurrentOperationsTest {
         assertThat(walletService.get(walletId).balance()).isEqualByComparingTo("10.00");
         assertThat(returnedIds).hasSize(1);
         assertThat(replays).hasValue(99);
+        assertReconciled(reconciliation);
     }
 
     @Test
@@ -130,6 +138,7 @@ class ConcurrentOperationsTest {
 
         assertThat(returnedIds).hasSize(1);
         assertThat(walletService.get(walletId).balance()).isEqualByComparingTo("40.00");
+        assertReconciled(reconciliation);
     }
 
     private static String key() {

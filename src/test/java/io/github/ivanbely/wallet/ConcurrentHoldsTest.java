@@ -8,6 +8,7 @@ import io.github.ivanbely.wallet.domain.OperationType;
 import io.github.ivanbely.wallet.service.HoldService;
 import io.github.ivanbely.wallet.service.TransferService;
 import io.github.ivanbely.wallet.service.WalletService;
+import io.github.ivanbely.wallet.ledger.Reconciliation;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -29,6 +30,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static io.github.ivanbely.wallet.Reconciled.assertReconciled;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(properties = "wallet.holds.expiry.enabled=false")
@@ -49,6 +51,9 @@ class ConcurrentHoldsTest {
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    Reconciliation reconciliation;
 
     @Test
     void parallelAuthorizationsNeverExceedAvailable() throws Exception {
@@ -100,6 +105,7 @@ class ConcurrentHoldsTest {
         assertThat(walletService.get(walletId).held()).isEqualByComparingTo("0.00");
         assertThat(walletService.get(walletId).balance())
                 .isEqualByComparingTo(new BigDecimal("200.00").subtract(BigDecimal.valueOf(captured)));
+        assertReconciled(reconciliation);
     }
 
     @Test
@@ -143,6 +149,7 @@ class ConcurrentHoldsTest {
             total = total.add(walletService.get(walletId).balance());
         }
         assertThat(total).isEqualByComparingTo(new BigDecimal("20000.00"));
+        assertReconciled(reconciliation);
     }
 
     private UUID walletWith(String amount) {
