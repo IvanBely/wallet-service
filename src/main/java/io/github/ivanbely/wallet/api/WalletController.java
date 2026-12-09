@@ -12,6 +12,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -36,7 +37,7 @@ public class WalletController {
     @PostMapping
     public ResponseEntity<WalletResponse> create(@Valid @RequestBody(required = false) CreateWalletRequest request) {
         int creditShards = request == null || request.creditShards() == null ? 0 : request.creditShards();
-        Wallet wallet = walletService.create(creditShards);
+        Wallet wallet = walletService.create(creditShards, request == null ? null : request.dailyLimit());
         URI location = ServletUriComponentsBuilder.fromCurrentRequest()
                 .path("/{id}").buildAndExpand(wallet.id()).toUri();
         return ResponseEntity.created(location).body(WalletResponse.from(wallet));
@@ -45,6 +46,11 @@ public class WalletController {
     @GetMapping("/{walletId}")
     public WalletResponse get(@PathVariable UUID walletId) {
         return WalletResponse.from(walletService.get(walletId));
+    }
+
+    @PutMapping("/{walletId}/daily-limit")
+    public WalletResponse setDailyLimit(@PathVariable UUID walletId, @Valid @RequestBody DailyLimitRequest request) {
+        return WalletResponse.from(walletService.setDailyLimit(walletId, request.dailyLimit()));
     }
 
     @PostMapping("/{walletId}/operations")

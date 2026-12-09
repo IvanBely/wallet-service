@@ -1,6 +1,7 @@
 package io.github.ivanbely.wallet.service;
 
 import io.github.ivanbely.wallet.domain.CaptureExceedsHoldException;
+import io.github.ivanbely.wallet.domain.DailyLimitExceededException;
 import io.github.ivanbely.wallet.domain.Hold;
 import io.github.ivanbely.wallet.domain.HoldNotActiveException;
 import io.github.ivanbely.wallet.domain.HoldNotFoundException;
@@ -25,8 +26,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -46,18 +49,20 @@ public class HoldService {
     private final Balances balances;
     private final OperationRepository operations;
     private final Ledger ledger;
+    private final LimitCalendar calendar;
     private final TransactionTemplate transaction;
     private final Clock clock;
     private final MeterRegistry meterRegistry;
 
     public HoldService(HoldRepository holds, WalletRepository wallets, Balances balances,
-                       OperationRepository operations, Ledger ledger, TransactionTemplate transaction,
-                       Clock clock, MeterRegistry meterRegistry) {
+                       OperationRepository operations, Ledger ledger, LimitCalendar calendar,
+                       TransactionTemplate transaction, Clock clock, MeterRegistry meterRegistry) {
         this.holds = holds;
         this.wallets = wallets;
         this.balances = balances;
         this.operations = operations;
         this.ledger = ledger;
+        this.calendar = calendar;
         this.transaction = transaction;
         this.clock = clock;
         this.meterRegistry = meterRegistry;
@@ -81,9 +86,7 @@ public class HoldService {
                 // the ledger entry goes first, before the wallet row is locked: see Ledger
                 ledger.authorize(walletId, amount, holdId, now);
                 if (!balances.reserve(walletId, amount)) {
-                    throw wallets.exists(walletId)
-                            ? new InsufficientFundsException(walletId)
-                            : new WalletNotFoundException(walletId);
+                    throw balances.refusal(walletId, amount);
                 }
                 Hold created = new Hold(holdId, walletId, amount, null, HoldStatus.ACTIVE, now.plus(ttl), now, now);
                 holds.insert(created, idempotencyKey);
@@ -93,7 +96,7 @@ public class HoldService {
             return new Idempotent<>(hold, false);
         } catch (DuplicateKeyInsertException e) {
             return replay(walletId, amount, idempotencyKey).orElseThrow();
-        } catch (InsufficientFundsException | WalletNotFoundException e) {
+        } catch (InsufficientFundsException | DailyLimitExceededException | WalletNotFoundException e) {
             Optional<Idempotent<Hold>> stored = replay(walletId, amount, idempotencyKey);
             if (stored.isPresent()) {
                 return stored.get();
@@ -133,7 +136,8 @@ public class HoldService {
                 }
                 throw new HoldNotActiveException(holdId, current.status());
             }
-            BigDecimal balanceAfter = wallets.captureReserved(hold.walletId(), hold.amount(), captured);
+            BigDecimal balanceAfter = wallets.captureReserved(hold.walletId(), hold.amount(), captured,
+                    calendar.dayOf(hold.createdAt()));
             operations.insert(new Operation(UUID.randomUUID(), hold.walletId(), OperationType.CAPTURE, captured,
                     balanceAfter, null, holdId, now), null);
             ledger.capture(hold.walletId(), hold.amount(), captured, holdId, now);
@@ -156,7 +160,7 @@ public class HoldService {
                 throw new HoldNotActiveException(holdId, current.status());
             }
             Hold voided = finished.get();
-            wallets.release(voided.walletId(), voided.amount());
+            wallets.release(voided.walletId(), voided.amount(), calendar.dayOf(voided.createdAt()));
             ledger.release(EntryType.VOID, voided.walletId(), voided.amount(), holdId, now);
             return new Idempotent<>(voided, false);
         });
@@ -176,10 +180,13 @@ public class HoldService {
                 return 0;
             }
             holds.markExpired(due.stream().map(Hold::id).toList(), now);
-            var releaseByWallet = due.stream().collect(Collectors.groupingBy(Hold::walletId,
-                    Collectors.reducing(BigDecimal.ZERO, Hold::amount, BigDecimal::add)));
-            wallets.lockAllInIdOrder(releaseByWallet.keySet());
-            releaseByWallet.forEach(wallets::release);
+            // one release per wallet and day: the day decides which daily limit gets the money back
+            Map<UUID, Map<LocalDate, BigDecimal>> releases = due.stream().collect(Collectors.groupingBy(Hold::walletId,
+                    Collectors.groupingBy(hold -> calendar.dayOf(hold.createdAt()),
+                            Collectors.reducing(BigDecimal.ZERO, Hold::amount, BigDecimal::add))));
+            wallets.lockAllInIdOrder(releases.keySet());
+            releases.forEach((walletId, byDay) ->
+                    byDay.forEach((day, amount) -> wallets.release(walletId, amount, day)));
             due.forEach(hold -> ledger.release(EntryType.EXPIRE, hold.walletId(), hold.amount(), hold.id(), now));
             return due.size();
         });

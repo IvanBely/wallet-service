@@ -72,6 +72,18 @@ expect_balance "$HOT" 30
 expect "$(request POST "/api/v1/wallets/$HOT/operations" "$(uuid)" '{"type":"WITHDRAW","amount":25.00}')" 201 "withdraw from shards"
 jq -e '.balanceAfter == 5' "$BODY" >/dev/null || fail "withdrawal did not fold shards"
 
+# daily limit: withdrawals and holds count against it, deposits do not; the limit can be lifted
+expect "$(request POST /api/v1/wallets "" '{"dailyLimit":50.00}')" 201 "create limited wallet"; LIM="$(jq -r .id "$BODY")"
+expect "$(request POST "/api/v1/wallets/$LIM/operations" "$(uuid)" '{"type":"DEPOSIT","amount":100.00}')" 201 "deposit to limited"
+expect "$(request POST "/api/v1/wallets/$LIM/operations" "$(uuid)" '{"type":"WITHDRAW","amount":30.00}')" 201 "withdraw within limit"
+expect "$(request POST "/api/v1/wallets/$LIM/holds" "$(uuid)" '{"amount":15.00}')" 201 "hold within limit"
+expect "$(request POST "/api/v1/wallets/$LIM/operations" "$(uuid)" '{"type":"WITHDRAW","amount":10.00}')" 409 "over the limit"
+jq -e '.code == "daily-limit-exceeded"' "$BODY" >/dev/null || fail "wrong error code for the limit"
+expect "$(request GET "/api/v1/wallets/$LIM")" 200 "limited wallet"
+jq -e '.debitedToday == 45 and .dailyLimitRemaining == 5' "$BODY" >/dev/null || fail "limit usage is not reported"
+expect "$(request PUT "/api/v1/wallets/$LIM/daily-limit" "" '{"dailyLimit":null}')" 200 "remove limit"
+expect "$(request POST "/api/v1/wallets/$LIM/operations" "$(uuid)" '{"type":"WITHDRAW","amount":10.00}')" 201 "withdraw without limit"
+
 curl -sf "$BASE/actuator/prometheus" | grep -q '^wallet_operations_total' || fail "metrics are missing"
 
 # double-entry ledger: every balance above must agree with the sum of its postings

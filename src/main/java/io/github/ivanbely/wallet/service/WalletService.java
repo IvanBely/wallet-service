@@ -1,5 +1,6 @@
 package io.github.ivanbely.wallet.service;
 
+import io.github.ivanbely.wallet.domain.DailyLimitExceededException;
 import io.github.ivanbely.wallet.domain.Idempotent;
 import io.github.ivanbely.wallet.domain.IdempotencyKeyReusedException;
 import io.github.ivanbely.wallet.domain.InsufficientFundsException;
@@ -30,16 +31,19 @@ public class WalletService {
     private final Balances balances;
     private final OperationRepository operations;
     private final Ledger ledger;
+    private final LimitCalendar calendar;
     private final TransactionTemplate transaction;
     private final Clock clock;
     private final MeterRegistry meterRegistry;
 
     public WalletService(WalletRepository wallets, Balances balances, OperationRepository operations, Ledger ledger,
-                         TransactionTemplate transaction, Clock clock, MeterRegistry meterRegistry) {
+                         LimitCalendar calendar, TransactionTemplate transaction, Clock clock,
+                         MeterRegistry meterRegistry) {
         this.wallets = wallets;
         this.balances = balances;
         this.operations = operations;
         this.ledger = ledger;
+        this.calendar = calendar;
         this.transaction = transaction;
         this.clock = clock;
         this.meterRegistry = meterRegistry;
@@ -47,20 +51,37 @@ public class WalletService {
 
     @Transactional
     public Wallet create() {
-        return create(0);
+        return create(0, null);
     }
 
-    /** {@code creditShards} > 0 makes a wallet for heavy incoming traffic; see {@link Balances}. */
     @Transactional
     public Wallet create(int creditShards) {
+        return create(creditShards, null);
+    }
+
+    /**
+     * {@code creditShards} > 0 makes a wallet for heavy incoming traffic (see {@link Balances}); a non-null
+     * {@code dailyLimit} caps withdrawals, outgoing transfers and holds per day.
+     */
+    @Transactional
+    public Wallet create(int creditShards, BigDecimal dailyLimit) {
         UUID id = UUID.randomUUID();
-        wallets.insert(id, creditShards);
+        wallets.insert(id, creditShards, dailyLimit);
         return get(id);
     }
 
     @Transactional(readOnly = true)
     public Wallet get(UUID walletId) {
-        return wallets.findById(walletId).orElseThrow(() -> new WalletNotFoundException(walletId));
+        return wallets.findById(walletId, calendar.today()).orElseThrow(() -> new WalletNotFoundException(walletId));
+    }
+
+    /** Sets the daily limit, or removes it with null. Takes effect for the next debit, today's spending included. */
+    @Transactional
+    public Wallet setDailyLimit(UUID walletId, BigDecimal dailyLimit) {
+        if (!wallets.setDailyLimit(walletId, dailyLimit)) {
+            throw new WalletNotFoundException(walletId);
+        }
+        return get(walletId);
     }
 
     @Transactional(readOnly = true)
@@ -95,7 +116,7 @@ public class WalletService {
             return new Idempotent<>(operation, false);
         } catch (DuplicateKeyInsertException e) {
             return replay(walletId, type, amount, idempotencyKey).orElseThrow();
-        } catch (InsufficientFundsException | WalletNotFoundException e) {
+        } catch (InsufficientFundsException | DailyLimitExceededException | WalletNotFoundException e) {
             Optional<Idempotent<Operation>> stored = replay(walletId, type, amount, idempotencyKey);
             if (stored.isPresent()) {
                 return stored.get();
@@ -129,9 +150,7 @@ public class WalletService {
             case DEPOSIT -> balances.credit(walletId, amount, () -> new WalletNotFoundException(walletId))
                     .orElse(null);
             case WITHDRAW -> balances.debit(walletId, amount)
-                    .orElseThrow(() -> wallets.exists(walletId)
-                            ? new InsufficientFundsException(walletId)
-                            : new WalletNotFoundException(walletId));
+                    .orElseThrow(() -> balances.refusal(walletId, amount));
             case TRANSFER_IN, TRANSFER_OUT, CAPTURE -> throw new IllegalArgumentException("Not a direct operation: " + type);
         };
         Operation operation = new Operation(operationId, walletId, type, amount, balanceAfter, null, null, now);

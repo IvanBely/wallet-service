@@ -33,6 +33,9 @@ wallet:
       enabled: true
       interval: 5s
       batch-size: 500
+  limits:
+    # the daily limit resets at midnight in this zone
+    zone: UTC
   reconciliation:
     enabled: true
     interval: 5m

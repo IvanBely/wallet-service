@@ -1,5 +1,6 @@
 package io.github.ivanbely.wallet.service;
 
+import io.github.ivanbely.wallet.domain.DailyLimitExceededException;
 import io.github.ivanbely.wallet.domain.Idempotent;
 import io.github.ivanbely.wallet.domain.IdempotencyKeyReusedException;
 import io.github.ivanbely.wallet.domain.InsufficientFundsException;
@@ -64,7 +65,7 @@ public class TransferService {
             }
             count("replayed");
             return new Idempotent<>(stored, true);
-        } catch (InsufficientFundsException | WalletNotFoundException e) {
+        } catch (InsufficientFundsException | DailyLimitExceededException | WalletNotFoundException e) {
             count("rejected");
             throw e;
         }
@@ -87,7 +88,7 @@ public class TransferService {
         transfers.insert(transfer, idempotencyKey);
 
         BigDecimal fromBalance = balances.debit(from, amount)
-                .orElseThrow(() -> new InsufficientFundsException(from));
+                .orElseThrow(() -> balances.refusal(from, amount));
         BigDecimal toBalance = wallets.credit(to, amount).orElseThrow();
 
         operations.insert(new Operation(UUID.randomUUID(), from, OperationType.TRANSFER_OUT, amount, fromBalance,
